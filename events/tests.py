@@ -618,3 +618,104 @@ class OptionExtrasTests(TestCase):
         page = self.client.get(reverse('event_payment', args=[reg.id]))
         self.assertContains(page, 'Prezzo pacchetto completo applicato')
         self.assertContains(page, 'Tessera ARCI 2026/27')
+
+
+class EventExcelExportTests(TestCase):
+    """Export Excel delle iscrizioni di un singolo evento."""
+
+    def setUp(self):
+        from decimal import Decimal
+        from .models import EventOption, Registration, RegistrationAnswer, RegistrationField
+        now = timezone.now()
+        self.event = Event.objects.create(
+            title='Corso', slug='corso-xlsx', description='x', date=now + timedelta(days=10),
+            location='Carpi', published=True, registration_enabled=True, bundle_price=Decimal('40'),
+        )
+        self.l1 = EventOption.objects.create(event=self.event, title='Tortellini', price=25,
+                                             date=now + timedelta(days=10), max_participants=30, order=0)
+        self.l2 = EventOption.objects.create(event=self.event, title='Piadina', price=20,
+                                             date=now + timedelta(days=17), order=1)
+        self.card = EventOption.objects.create(event=self.event, title='Tessera ARCI', price=10,
+                                               is_extra=True, order=9)
+        name = RegistrationField.objects.create(event=self.event, field_type='text', label='Nome e Cognome')
+
+        def reg(email, status, options, nome):
+            r = Registration.objects.create(event=self.event, email=email, payment_status=status, amount_paid=Decimal('25'))
+            r.options.set(options)
+            RegistrationAnswer.objects.create(registration=r, field=name, value=nome)
+            return r
+
+        reg('mario@example.test', 'completed', [self.l1, self.card], 'Mario Rossi')
+        reg('anna@example.test', 'transfer', [self.l1, self.l2], 'Anna Bianchi')
+        reg('ghost@example.test', 'pending', [self.l1], 'Mai Pagato')
+
+        other = Event.objects.create(title='Altro', slug='altro-xlsx', description='x',
+                                     date=now + timedelta(days=3), location='Carpi')
+        Registration.objects.create(event=other, email='estraneo@example.test', payment_status='free')
+
+    def _workbook(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from .exports import build_event_workbook
+        return load_workbook(BytesIO(build_event_workbook(self.event)))
+
+    def _values(self, ws):
+        return [[c for c in row] for row in ws.iter_rows(values_only=True)]
+
+    def test_sheets_one_per_lesson(self):
+        wb = self._workbook()
+        self.assertEqual(wb.sheetnames[:2], ['Riepilogo', 'Iscrizioni'])
+        self.assertEqual(len(wb.sheetnames), 4)  # 2 lezioni, la tessera non ha un foglio
+        self.assertTrue(any('Tortellini' in s for s in wb.sheetnames))
+
+    def test_main_sheet_has_all_registrations_of_this_event_only(self):
+        rows = self._values(self._workbook()['Iscrizioni'])
+        header, data = rows[0], rows[1:]
+        self.assertEqual(header[0], 'Nome e Cognome')
+        self.assertIn('Tessera ARCI', header)
+        emails = [r[header.index('Email')] for r in data]
+        self.assertEqual(set(emails), {'mario@example.test', 'anna@example.test', 'ghost@example.test'})
+        mario = next(r for r in data if r[0] == 'Mario Rossi')
+        self.assertEqual(mario[header.index('Tessera ARCI')], '✓')
+
+    def test_lesson_sheet_lists_only_seat_holders(self):
+        wb = self._workbook()
+        ws = wb[next(s for s in wb.sheetnames if 'Tortellini' in s)]
+        names = [r[0] for r in self._values(ws)[4:]]
+        self.assertEqual(sorted(names), ['Anna Bianchi', 'Mario Rossi'])  # non "Mai Pagato"
+        self.assertIn('2 iscritti su 30 posti', ws['A2'].value)
+
+    def test_summary_counts(self):
+        rows = self._values(self._workbook()['Riepilogo'])
+        tortellini = next(r for r in rows if r and r[0] == 'Tortellini')
+        # Voce, Data, Prezzo, Posti max, Confermati, Da verificare, Totale, Liberi
+        self.assertEqual(list(tortellini[4:8]), [1, 1, 2, 28])
+
+    def _login(self):
+        from django.contrib.auth import get_user_model
+        user = get_user_model().objects.create_superuser('admin', 'a@example.test', 'pw')
+        self.client.force_login(user)
+
+    def test_admin_download_and_button(self):
+        self._login()
+        url = reverse('admin:events_event_registrations_xlsx', args=[self.event.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('spreadsheetml', response['Content-Type'])
+        self.assertIn('iscrizioni-corso-xlsx-', response['Content-Disposition'])
+        page = self.client.get(reverse('admin:events_event_change', args=[self.event.pk]))
+        self.assertContains(page, 'Scarica iscrizioni (Excel)')
+
+    def test_download_requires_login_and_registration_permission(self):
+        from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Permission
+        url = reverse('admin:events_event_registrations_xlsx', args=[self.event.pk])
+        self.assertEqual(self.client.get(url).status_code, 302)
+        staff = get_user_model().objects.create_user('staff', 's@example.test', 'pw', is_staff=True)
+        staff.user_permissions.add(Permission.objects.get(codename='view_event'))
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        staff.user_permissions.add(Permission.objects.get(codename='view_registration'))
+        staff = get_user_model().objects.get(pk=staff.pk)
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(url).status_code, 200)

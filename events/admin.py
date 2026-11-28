@@ -13,6 +13,7 @@ from django.utils.text import slugify
 from ckeditor.widgets import CKEditorWidget
 
 from .emails import send_confirmation_email, send_receipt_rejected
+from .exports import build_event_workbook, workbook_filename
 from .models import (
     BankTransferSettings, Event, EventImage, EventOption, Registration, RegistrationAnswer,
     RegistrationField,
@@ -135,10 +136,53 @@ class EventAdmin(admin.ModelAdmin):
 
     def iscritti(self, obj):
         n = obj.registrations_count
-        if obj.max_registrations:
-            return f'{n} / {obj.max_registrations}'
-        return n
+        label = f'{n} / {obj.max_registrations}' if obj.max_registrations else str(n)
+        if not obj.registration_enabled and not n:
+            return label
+        url = reverse('admin:events_event_registrations_xlsx', args=[obj.pk])
+        return format_html(
+            '{} &nbsp;<a href="{}" title="Scarica le iscrizioni in Excel">Excel</a>', label, url,
+        )
     iscritti.short_description = 'Iscritti'
+
+    # --- Export Excel delle iscrizioni ---
+
+    change_form_template = 'admin/events/event/excel_change_form.html'
+    actions = ['download_registrations_xlsx']
+
+    def get_urls(self):
+        custom = [
+            path('<int:event_id>/iscrizioni.xlsx',
+                 self.admin_site.admin_view(self.registrations_xlsx_view),
+                 name='events_event_registrations_xlsx'),
+        ]
+        return custom + super().get_urls()
+
+    def _xlsx_response(self, event):
+        response = HttpResponse(
+            build_event_workbook(event),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = f'attachment; filename="{workbook_filename(event)}"'
+        return response
+
+    def registrations_xlsx_view(self, request, event_id):
+        event = self.get_object(request, str(event_id))
+        # Serve il permesso di vedere le iscrizioni (dati personali), non solo l'evento.
+        if event is None or not request.user.has_perm('events.view_registration'):
+            raise Http404
+        return self._xlsx_response(event)
+
+    @admin.action(description='Scarica le iscrizioni in Excel (un evento alla volta)')
+    def download_registrations_xlsx(self, request, queryset):
+        if queryset.count() != 1:
+            self.message_user(request, 'Seleziona un solo evento per scaricare il file Excel.',
+                              messages.WARNING)
+            return None
+        if not request.user.has_perm('events.view_registration'):
+            self.message_user(request, 'Non hai il permesso di vedere le iscrizioni.', messages.ERROR)
+            return None
+        return self._xlsx_response(queryset.get())
 
     def facebook_share(self, obj):
         site = getattr(settings, 'SITE_URL', '').rstrip('/\\')

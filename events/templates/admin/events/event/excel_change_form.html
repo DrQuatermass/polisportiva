@@ -1,0 +1,10 @@
+{% extends "admin/change_form.html" %}
+
+{% block object-tools-items %}
+{% if original.pk and perms.events.view_registration %}
+<li>
+  <a href="{% url 'admin:events_event_registrations_xlsx' original.pk %}">Scarica iscrizioni (Excel)</a>
+</li>
+{% endif %}
+{{ block.super }}
+{% endblock %}

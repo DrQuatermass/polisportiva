@@ -1,11 +1,13 @@
 asgiref==3.11.1
 certifi==2026.2.25
 charset-normalizer==3.4.7
-Django==6.0.3
 django-ckeditor==6.7.3
 django-js-asset==3.1.2
+Django==6.0.3
+et-xmlfile==2.0.0
 gunicorn==23.0.0
 idna==3.11
+openpyxl==3.1.5
 pillow==12.1.1
 psycopg[binary]>=3.2,<4
 requests==2.33.1
