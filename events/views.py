@@ -86,7 +86,7 @@ class EventListView(ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['past_events'] = Event.objects.filter(published=True, date__lt=timezone.now())[:6]
+        context['past_events'] = Event.objects.filter(published=True, date__lt=timezone.now()).order_by('-date')[:6]
         return context
 
 
