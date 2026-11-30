@@ -261,14 +261,16 @@ MEDIA_ROOT = BASE_DIR / 'media'
 PRIVATE_MEDIA_ROOT = Path(env('PRIVATE_MEDIA_ROOT', str(BASE_DIR / 'private_media')))
 
 # Email
-# In sviluppo: stampa le email sul terminale
-# In produzione: sostituire con smtp.gmail.com e le credenziali reali
+# In sviluppo: stampa le email sul terminale.
+# In produzione: SMTP della casella Aruba (smtps.aruba.it:465 con SSL).
 EMAIL_BACKEND = env('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
-EMAIL_HOST = 'smtp.gmail.com'
-EMAIL_PORT = 587
-EMAIL_USE_TLS = True
-EMAIL_HOST_USER = env('EMAIL_HOST_USER')        # es. polisportiva@gmail.com
-EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD')    # App Password Gmail
+EMAIL_HOST = env('EMAIL_HOST', 'smtps.aruba.it')
+EMAIL_PORT = env_int('EMAIL_PORT', 465)
+EMAIL_USE_SSL = env_bool('EMAIL_USE_SSL', True)
+EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS', False)
+EMAIL_TIMEOUT = env_int('EMAIL_TIMEOUT', 20)
+EMAIL_HOST_USER = env('EMAIL_HOST_USER')            # es. info@polisportivasanmarinese.it
+EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD')    # password della casella Aruba
 
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'noreply@polisportivasanmarinese.it')
 CONTACT_EMAIL = env('CONTACT_EMAIL', 'polisportivasanmarinese@gmail.com')
